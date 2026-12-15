@@ -12,6 +12,7 @@ import torch
 from clearml import Task
 from lightning import Trainer, seed_everything
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from source.dataset import SequentialDataModule, load_data
@@ -33,6 +34,10 @@ def get_task_name(config: DictConfig) -> str:
 
 
 def get_task(config: DictConfig) -> Task:
+    # Offline mode logs to ~/.clearml/cache/offline instead of a ClearML server
+    if config.get('clearml_offline', False):
+        Task.set_offline(offline_mode=True)
+
     task = Task.init(
         project_name=config.project_name,
         task_name=get_task_name(config),
@@ -47,6 +52,7 @@ def get_datamodule(config: DictConfig) -> SequentialDataModule:
         train_filepath=config.dataset.train_filepath,
         val_filepath=config.dataset.val_filepath,
         max_length=config.dataset.max_length,
+        num_workers=config.get('num_workers', 128),
     )
 
 
@@ -79,6 +85,7 @@ def get_trainer(config: DictConfig) -> Trainer:
         mode=config.model_checkpoint.mode,
     )
     trainer = Trainer(
+        accelerator=config.trainer.get('accelerator', 'auto'),
         devices=config.trainer.devices,
         callbacks=[early_stopping, model_checkpoint],
         max_epochs=config.trainer.max_epochs,
@@ -233,7 +240,14 @@ def main(config: DictConfig) -> None:
         trainer,
         test_interactions,
         ground_truth,
+        num_workers=config.get('num_workers', 128),
     ).run()
+    logging.info(f'Results:\n{results}')
+
+    results_path = os.path.join(HydraConfig.get().runtime.output_dir, 'results.csv')
+    results.write_csv(results_path)
+    logging.info(f'Saved results to {results_path}.')
+
     report_results_to_clearm(results)
 
 
